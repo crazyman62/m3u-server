@@ -22,6 +22,14 @@
             {% endfor %}
           {% endif %}
       </div>
+      <div class="mb-3">
+            {{ form.user_agent.label(class="form-label") }}
+            {{ form.user_agent(class="form-control" + (" is-invalid" if form.user_agent.errors else "")) }}
+            {% for error in form.user_agent.errors %}
+              <div class="invalid-feedback">{{ error }}</div>
+            {% endfor %}
+            <div class="form-text">If left blank, 'M3U-Server/1.0' will be used.</div>
+      </div>
       <div>
           <button type="submit" id="submitBtn" class="btn btn-primary">
              {{ form.submit.label.text }}

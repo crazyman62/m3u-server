@@ -11,6 +11,7 @@
         <tr>
           <th>ID</th>
           <th>Source URL</th>
+          <th>User-Agent</th>
           <th>Status</th>
           <th>Interval</th>
           <th>Last Checked (UTC)</th>
@@ -22,6 +23,7 @@
           <tr>
             <td>{{ source.id }}</td>
             <td class="url-cell" title="{{ source.url }}">{{ source.url }}</td>
+            <td>{{ source.user_agent or "M3U-Server/1.0" }}</td>
             <td>
               <span class="badge {{ 'bg-success' if source.enabled else 'bg-secondary' }}">
                 {{ "Enabled" if source.enabled else "Disabled" }}

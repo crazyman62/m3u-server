@@ -9,7 +9,7 @@ from sqlalchemy import or_
 
 # Import the app factory and extensions from the main package
 from . import db, scheduler, create_app
-from .models import M3uSource, EpgSource, Channel, Url, EpgData, Filter
+from .models import M3uSource, EpgSource, Channel, Url, EpgData, Filter, Setting
 
 # --- Helper Functions ---
 
@@ -99,7 +99,8 @@ def _synchronize_channel_states_logic():
         current_app.logger.info(f"[Sync-States] Found {len(compiled_filters)} active regex filters.")
 
         # Rule 2: Check if the "no EPG" rule is active and get relevant data
-        no_epg_rule_active = current_app.config.get('DISABLE_CHANNELS_WITHOUT_EPG', False)
+        setting = Setting.query.filter_by(key='DISABLE_CHANNELS_WITHOUT_EPG').first()
+        no_epg_rule_active = setting.value.lower() == 'true' if setting else False
         channels_with_epg = set()
         if no_epg_rule_active:
             channels_with_epg = {row[0] for row in db.session.query(EpgData.channel_tvg_id).distinct().all() if row[0]}
@@ -159,15 +160,36 @@ def synchronize_channel_states():
     with app.app_context():
         _synchronize_channel_states_logic()
 
+def validate_m3u_source(source_url, user_agent=None):
+    """Synchronously fetches and validates an M3U source."""
+    headers = {'User-Agent': user_agent or 'M3U-Server/1.0'}
+    try:
+        response = requests.get(source_url, timeout=30, headers=headers)
+        response.raise_for_status()
+        m3u_content = response.text
+    except requests.RequestException as e:
+        return False, f"Failed to download M3U source: {e}"
+
+    lines = m3u_content.splitlines()
+    if not lines or not lines[0].strip().startswith('#EXTM3U'):
+        return False, "Invalid M3U format: Missing #EXTM3U header."
+    return True, "Valid"
+
 def refresh_single_m3u_source(source_id, source_url):
     """Fetches and processes a single M3U source URL efficiently."""
     app = create_app()
     with app.app_context():
         current_app.logger.info(f"[M3U-Refresh:{source_id}] Starting process for: {source_url}")
         start_time = datetime.now(timezone.utc)
+        source = M3uSource.query.get(source_id)
+        if not source:
+             current_app.logger.error(f"[M3U-Refresh:{source_id}] Source not found in DB.")
+             return
+
+        user_agent = source.user_agent or 'M3U-Server/1.0'
 
         try:
-            headers = {'User-Agent': 'M3U-Server/1.0'}
+            headers = {'User-Agent': user_agent}
             response = requests.get(source_url, timeout=60, headers=headers)
             response.raise_for_status()
             m3u_content = response.text
@@ -288,24 +310,54 @@ def refresh_single_m3u_source(source_id, source_url):
         _synchronize_channel_states_logic()
 
 
+def validate_epg_source(source_url, user_agent=None):
+    """Synchronously fetches and validates an EPG source."""
+    headers = {'User-Agent': user_agent or 'M3U-Server/1.0'}
+    try:
+        # Stream the response to avoid loading huge files into memory on the main thread
+        response = requests.get(source_url, timeout=30, headers=headers, stream=True)
+        response.raise_for_status()
+
+        # Parse just the start events to find the root tag quickly
+        context = ET.iterparse(response.raw, events=("start",))
+        _, root = next(context)
+
+        if root.tag != 'tv':
+             return False, "Invalid EPG format: Missing root <tv> tag."
+
+        response.close()
+    except requests.RequestException as e:
+        return False, f"Failed to download EPG source: {e}"
+    except (ET.ParseError, StopIteration) as e:
+        return False, f"Failed to parse XMLTV file: {e}"
+
+    return True, "Valid"
+
 def refresh_single_epg_source(epg_id, epg_url):
     """Fetches and processes a single XMLTV EPG source, mapping EPG data and updating channel info."""
     app = create_app()
     with app.app_context():
         current_app.logger.info(f"[EPG-Refresh:{epg_id}] Starting process for: {epg_url}")
         start_time = datetime.now(timezone.utc)
+        epg_source = EpgSource.query.get(epg_id)
+        if not epg_source:
+             current_app.logger.error(f"[EPG-Refresh:{epg_id}] Source not found in DB.")
+             return
+
+        user_agent = epg_source.user_agent or 'M3U-Server/1.0'
 
         try:
-            headers = {'User-Agent': 'M3U-Server/1.0'}
-            response = requests.get(epg_url, timeout=300, headers=headers)
+            headers = {'User-Agent': user_agent}
+            # Stream the response instead of loading everything into memory to avoid timeouts with large files
+            response = requests.get(epg_url, timeout=300, headers=headers, stream=True)
             response.raise_for_status()
-            xml_content = response.content
         except requests.RequestException as e:
             current_app.logger.error(f"[EPG-Refresh:{epg_id}] Download failed: {e}")
             return
 
         try:
-            root = ET.fromstring(xml_content)
+            # We use iterparse for lower memory footprint instead of fromstring
+            context = ET.iterparse(response.raw, events=("start", "end"))
             
             all_db_channels = Channel.query.all()
             db_channels_by_tvg_id = {c.tvg_id.lower(): c for c in all_db_channels if c.tvg_id}
@@ -313,32 +365,73 @@ def refresh_single_epg_source(epg_id, epg_url):
             
             epg_to_db_channel_map = {}
             channels_to_update = []
+            new_programs = []
+            epg_data_cleared = False
 
-            for epg_channel_node in root.findall('channel'):
-                epg_id_attr = epg_channel_node.attrib.get('id')
-                if not epg_id_attr: continue
+            for event, elem in context:
+                if event == "end" and elem.tag == 'channel':
+                    epg_id_attr = elem.attrib.get('id')
+                    if not epg_id_attr:
+                        elem.clear()
+                        continue
 
-                display_name_node = epg_channel_node.find('display-name')
-                epg_display_name = display_name_node.text if display_name_node is not None else ''
-                
-                icon_node = epg_channel_node.find('icon')
-                epg_logo_url = icon_node.attrib.get('src') if icon_node is not None else None
+                    display_name_node = elem.find('display-name')
+                    epg_display_name = display_name_node.text if display_name_node is not None else ''
 
-                matched_channel = db_channels_by_tvg_id.get(epg_id_attr.lower())
-                if not matched_channel and epg_display_name:
-                    matched_channel = db_channels_by_norm_name.get(normalize_name(epg_display_name))
+                    icon_node = elem.find('icon')
+                    epg_logo_url = icon_node.attrib.get('src') if icon_node is not None else None
 
-                if matched_channel:
-                    epg_to_db_channel_map[epg_id_attr] = matched_channel
-                    updated = False
-                    if not matched_channel.tvg_id:
-                        matched_channel.tvg_id = epg_id_attr
-                        updated = True
-                    if epg_logo_url and not matched_channel.tvg_logo:
-                        matched_channel.tvg_logo = epg_logo_url
-                        updated = True
-                    if updated:
-                        channels_to_update.append(matched_channel)
+                    matched_channel = db_channels_by_tvg_id.get(epg_id_attr.lower())
+                    if not matched_channel and epg_display_name:
+                        matched_channel = db_channels_by_norm_name.get(normalize_name(epg_display_name))
+
+                    if matched_channel:
+                        epg_to_db_channel_map[epg_id_attr] = matched_channel
+                        updated = False
+                        if not matched_channel.tvg_id:
+                            matched_channel.tvg_id = epg_id_attr
+                            updated = True
+                        if epg_logo_url and not matched_channel.tvg_logo:
+                            matched_channel.tvg_logo = epg_logo_url
+                            updated = True
+                        if updated:
+                            channels_to_update.append(matched_channel)
+                    elem.clear()
+
+                elif event == "end" and elem.tag == 'programme':
+                    if not epg_data_cleared:
+                        mapped_db_tvg_ids = {ch.tvg_id for ch in epg_to_db_channel_map.values() if ch.tvg_id}
+                        if mapped_db_tvg_ids:
+                            db.session.query(EpgData).filter(EpgData.channel_tvg_id.in_(mapped_db_tvg_ids)).delete(synchronize_session=False)
+                            db.session.commit()
+                        epg_data_cleared = True
+
+                    prog_channel_id = elem.attrib.get('channel')
+                    db_channel = epg_to_db_channel_map.get(prog_channel_id)
+                    if not db_channel or not db_channel.tvg_id:
+                        elem.clear()
+                        continue
+
+                    start = parse_xmltv_datetime(elem.attrib.get('start'))
+                    stop = parse_xmltv_datetime(elem.attrib.get('stop'))
+                    if not start or not stop or stop < start_time:
+                        elem.clear()
+                        continue
+
+                    title = (elem.find('title').text if elem.find('title') is not None else 'No Title')
+                    description = (elem.find('desc').text if elem.find('desc') is not None else None)
+
+                    new_programs.append(EpgData(
+                        channel_tvg_id=db_channel.tvg_id, title=title,
+                        start_time=start, end_time=stop, description=description
+                    ))
+                    elem.clear()
+
+                    # Batch save to prevent memory from blowing up on huge files
+                    if len(new_programs) >= 2000:
+                        db.session.bulk_save_objects(new_programs)
+                        db.session.commit()
+                        new_programs = []
 
             if channels_to_update:
                 db.session.commit()
@@ -348,31 +441,11 @@ def refresh_single_epg_source(epg_id, epg_url):
                 current_app.logger.warning(f"[EPG-Refresh:{epg_id}] No channels were mapped. Aborting programme data update.")
                 return
 
-            mapped_db_tvg_ids = {ch.tvg_id for ch in epg_to_db_channel_map.values() if ch.tvg_id}
-            db.session.query(EpgData).filter(EpgData.channel_tvg_id.in_(mapped_db_tvg_ids)).delete(synchronize_session=False)
-
-            new_programs = []
-            for prog_node in root.findall('programme'):
-                prog_channel_id = prog_node.attrib.get('channel')
-                db_channel = epg_to_db_channel_map.get(prog_channel_id)
-                if not db_channel or not db_channel.tvg_id: continue
-
-                start = parse_xmltv_datetime(prog_node.attrib.get('start'))
-                stop = parse_xmltv_datetime(prog_node.attrib.get('stop'))
-                if not start or not stop or stop < start_time: continue
-
-                title = (prog_node.find('title').text if prog_node.find('title') is not None else 'No Title')
-                description = (prog_node.find('desc').text if prog_node.find('desc') is not None else None)
-                
-                new_programs.append(EpgData(
-                    channel_tvg_id=db_channel.tvg_id, title=title,
-                    start_time=start, end_time=stop, description=description
-                ))
-            
             if new_programs:
                 db.session.bulk_save_objects(new_programs)
                 db.session.commit()
-                current_app.logger.info(f"[EPG-Refresh:{epg_id}] Ingested {len(new_programs)} new EPG entries.")
+
+            current_app.logger.info(f"[EPG-Refresh:{epg_id}] Ingested EPG entries successfully.")
 
             epg_source = EpgSource.query.get(epg_id)
             if epg_source:
@@ -384,7 +457,7 @@ def refresh_single_epg_source(epg_id, epg_url):
 
         except Exception as e:
             db.session.rollback()
-            current_app.logger.error(f"[EPG-Refresh:{epg_id}] An unexpected error occurred: {e}", exc_info=True)
+            current_app.logger.error(f"[EPG-Refresh:{epg_id}] An unexpected error occurred during parsing: {e}", exc_info=True)
 
 
 def scheduled_cleanup_job():

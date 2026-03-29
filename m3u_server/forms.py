@@ -8,11 +8,17 @@ from wtforms.validators import DataRequired, Optional, URL, Length
 
 class SourceM3uForm(FlaskForm):
     m3u_url = URLField('M3U Source URL', validators=[DataRequired(), URL()])
+    user_agent = StringField('Custom User-Agent', validators=[Optional()], render_kw={"placeholder": "Optional, defaults to M3U-Server/1.0"})
     submit = SubmitField('Add M3U Source')
 
 class EpgSourceForm(FlaskForm):
     epg_url = URLField('EPG XMLTV URL', validators=[DataRequired(), URL()])
+    user_agent = StringField('Custom User-Agent', validators=[Optional()], render_kw={"placeholder": "Optional, defaults to M3U-Server/1.0"})
     submit = SubmitField('Add EPG Source')
+
+class SettingsForm(FlaskForm):
+    disable_channels_without_epg = BooleanField('Disable channels without EPG mapping automatically')
+    submit = SubmitField('Save Settings')
 
 class FilterForm(FlaskForm):
     pattern = StringField('RegEx Pattern', validators=[DataRequired(), Length(min=1, max=255)])

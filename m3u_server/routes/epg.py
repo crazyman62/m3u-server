@@ -3,7 +3,7 @@ from flask import Blueprint, render_template, request, flash, redirect, url_for
 from .. import db, scheduler
 from ..models import EpgSource
 from ..forms import EpgSourceForm, UpdateIntervalForm
-from ..scheduler_jobs import schedule_epg_refresh_job, refresh_single_epg_source
+from ..scheduler_jobs import schedule_epg_refresh_job, refresh_single_epg_source, validate_epg_source
 
 epg_bp = Blueprint('epg', __name__)
 
@@ -19,14 +19,32 @@ def add_epg_source():
     form = EpgSourceForm()
     if form.validate_on_submit():
         url = form.epg_url.data
+        user_agent = form.user_agent.data or None
         if EpgSource.query.filter_by(url=url).first():
             flash('EPG Source URL already exists.', 'warning')
         else:
-            new_source = EpgSource(url=url)
+            # Synchronously validate before adding
+            is_valid, message = validate_epg_source(url, user_agent)
+            if not is_valid:
+                 flash(f'Failed to add EPG source: {message}', 'danger')
+                 return render_template('source_form.html', form=form, title="Add EPG Source")
+
+            new_source = EpgSource(url=url, user_agent=user_agent)
             db.session.add(new_source)
             db.session.commit()
+
+            # Since we validated the url exists and basic format is okay, process fully in background
+            scheduler.add_job(
+                func=refresh_single_epg_source,
+                args=[new_source.id, new_source.url],
+                id=f'initial_epg_refresh_{new_source.id}',
+                name=f'Initial EPG Refresh {new_source.id}',
+                replace_existing=True,
+                misfire_grace_time=None,
+                trigger='date' # Run immediately
+            )
             schedule_epg_refresh_job(new_source.id, new_source.url, new_source.refresh_interval_hours)
-            flash(f'EPG Source added and scheduled for refresh.', 'success')
+            flash(f'EPG Source added, validated, and scheduled for processing.', 'success')
         return redirect(url_for('epg.manage_epg_sources'))
     return render_template('source_form.html', form=form, title="Add EPG Source")
 
