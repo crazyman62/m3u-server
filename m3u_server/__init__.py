@@ -45,12 +45,14 @@ def create_app(config_class=Config):
         from .routes.channels import channels_bp
         from .routes.epg import epg_bp
         from .routes.filters import filters_bp
+        from .routes.settings_routes import settings_bp
 
         app.register_blueprint(main_bp)
         app.register_blueprint(sources_bp, url_prefix='/sources')
         app.register_blueprint(channels_bp, url_prefix='/channels')
         app.register_blueprint(epg_bp, url_prefix='/epg')
         app.register_blueprint(filters_bp, url_prefix='/filters')
+        app.register_blueprint(settings_bp, url_prefix='/settings')
         
         app.logger.info("Blueprints registered.")
 

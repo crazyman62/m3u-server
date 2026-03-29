@@ -1,0 +1,23 @@
+2026-03-29 18:19:12,438 INFO [m3u_server.create_app]: Instance path set to: /app/m3u_server/instance
+2026-03-29 18:19:12,438 INFO [m3u_server.create_app]: Root path for templates/static: /app/m3u_server
+2026-03-29 18:19:12,572 INFO [m3u_server.create_app]: Blueprints registered.
+2026-03-29 18:19:12,572 INFO [m3u_server.initialize_database_and_scheduler]: Application initialization: Ensuring database tables exist...
+2026-03-29 18:19:12,574 INFO [m3u_server.initialize_database_and_scheduler]: SQLAlchemy tables checked/created.
+2026-03-29 18:19:12,575 INFO [m3u_server.initialize_database_and_scheduler]: Reloading and scheduling background jobs...
+2026-03-29 18:19:12,578 INFO [m3u_server.initialize_database_and_scheduler]: Scheduled daily cleanup job.
+2026-03-29 18:19:12,592 INFO [m3u_server.schedule_all_source_refreshes]: Scheduled refresh jobs for 1 M3U sources.
+2026-03-29 18:19:12,594 INFO [m3u_server.schedule_all_epg_refreshes]: Scheduled refresh jobs for 1 EPG sources.
+2026-03-29 18:19:12,607 INFO [m3u_server.initialize_database_and_scheduler]: APScheduler started successfully.
+ * Serving Flask app 'run.py'
+ * Debug mode: off
+2026-03-29 18:19:12,610 INFO [werkzeug._log]: [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:5000
+2026-03-29 18:19:12,610 INFO [werkzeug._log]: [33mPress CTRL+C to quit[0m
+2026-03-29 18:19:29,686 INFO [werkzeug._log]: 127.0.0.1 - - [29/Mar/2026 18:19:29] "GET /settings/ HTTP/1.1" 200 -
+2026-03-29 18:19:29,866 INFO [werkzeug._log]: 127.0.0.1 - - [29/Mar/2026 18:19:29] "GET /static/custom.css HTTP/1.1" 200 -
+2026-03-29 18:19:30,839 INFO [m3u_server.manage_sources]: Attempting to render template. Checking for file at: /app/m3u_server/templates/manage_sources.html
+2026-03-29 18:19:30,839 INFO [m3u_server.manage_sources]: Success! Template file was found at the expected path.
+2026-03-29 18:19:30,853 INFO [werkzeug._log]: 127.0.0.1 - - [29/Mar/2026 18:19:30] "GET /sources/ HTTP/1.1" 200 -
+2026-03-29 18:19:30,862 INFO [werkzeug._log]: 127.0.0.1 - - [29/Mar/2026 18:19:30] "[36mGET /static/custom.css HTTP/1.1[0m" 304 -
+2026-03-29 18:19:31,200 INFO [werkzeug._log]: 127.0.0.1 - - [29/Mar/2026 18:19:31] "GET /sources/add HTTP/1.1" 200 -
+2026-03-29 18:19:31,209 INFO [werkzeug._log]: 127.0.0.1 - - [29/Mar/2026 18:19:31] "[36mGET /static/custom.css HTTP/1.1[0m" 304 -

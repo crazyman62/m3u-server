@@ -9,6 +9,7 @@ class M3uSource(db.Model):
     last_checked = db.Column(db.DateTime)
     enabled = db.Column(db.Boolean, nullable=False, default=True, index=True)
     refresh_interval_hours = db.Column(db.Integer, nullable=False, default=24)
+    user_agent = db.Column(db.String, nullable=True)
 
 class Channel(db.Model):
     __tablename__ = 'channels'
@@ -40,6 +41,7 @@ class EpgSource(db.Model):
     last_checked = db.Column(db.DateTime)
     enabled = db.Column(db.Boolean, nullable=False, default=True, index=True)
     refresh_interval_hours = db.Column(db.Integer, nullable=False, default=12)
+    user_agent = db.Column(db.String, nullable=True)
 
 class EpgData(db.Model):
     __tablename__ = 'epg_data'
@@ -56,3 +58,9 @@ class Filter(db.Model):
     pattern = db.Column(db.String, nullable=False, unique=True)
     description = db.Column(db.String)
     enabled = db.Column(db.Boolean, nullable=False, default=True, index=True)
+
+class Setting(db.Model):
+    __tablename__ = 'settings'
+    id = db.Column(db.Integer, primary_key=True)
+    key = db.Column(db.String, nullable=False, unique=True)
+    value = db.Column(db.String)

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-8 offset-md-2">
+        <div class="card shadow-sm">
+            <div class="card-header">
+                <h5 class="mb-0">Application Settings</h5>
+            </div>
+            <div class="card-body">
+                <form method="POST" action="{{ url_for('settings.manage_settings') }}">
+                    {{ form.csrf_token }}
+                    <div class="mb-3 form-check">
+                        {{ form.disable_channels_without_epg(class="form-check-input") }}
+                        {{ form.disable_channels_without_epg.label(class="form-check-label") }}
+                        <div class="form-text">
+                            If enabled, any channel that does not have EPG data mapping will be disabled in the playlist output.
+                            This syncs immediately when saved, and runs periodically.
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary">{{ form.submit.label.text }}</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

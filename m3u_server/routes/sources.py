@@ -4,7 +4,7 @@ from flask import Blueprint, render_template, request, flash, redirect, url_for,
 from .. import db
 from ..models import M3uSource
 from ..forms import SourceM3uForm, UpdateIntervalForm
-from ..scheduler_jobs import schedule_source_refresh_job, refresh_single_m3u_source
+from ..scheduler_jobs import schedule_source_refresh_job, refresh_single_m3u_source, validate_m3u_source
 from .. import scheduler
 
 sources_bp = Blueprint('sources', __name__)
@@ -42,14 +42,34 @@ def add_source():
     form = SourceM3uForm()
     if form.validate_on_submit():
         url = form.m3u_url.data
+        user_agent = form.user_agent.data or None
+
         if M3uSource.query.filter_by(url=url).first():
             flash('Source URL already exists.', 'warning')
         else:
-            new_source = M3uSource(url=url)
+            # Synchronously validate before adding
+            is_valid, message = validate_m3u_source(url, user_agent)
+            if not is_valid:
+                 flash(f'Failed to add source: {message}', 'danger')
+                 return render_template('source_form.html', form=form, title="Add M3U Source")
+
+            new_source = M3uSource(url=url, user_agent=user_agent)
             db.session.add(new_source)
             db.session.commit()
+
+            # Since we already validated it, we can trigger the async job to parse the channels
+            scheduler.add_job(
+                func=refresh_single_m3u_source,
+                args=[new_source.id, new_source.url],
+                id=f'initial_m3u_refresh_{new_source.id}',
+                name=f'Initial M3U Refresh {new_source.id}',
+                replace_existing=True,
+                misfire_grace_time=None,
+                trigger='date' # Run immediately
+            )
+
             schedule_source_refresh_job(new_source.id, new_source.url, new_source.refresh_interval_hours)
-            flash(f'Source "{url[:50]}..." added and scheduled for daily refresh.', 'success')
+            flash(f'Source "{url[:50]}..." added, validated, and scheduled for processing.', 'success')
         return redirect(url_for('sources.manage_sources'))
     return render_template('source_form.html', form=form, title="Add M3U Source")
 
